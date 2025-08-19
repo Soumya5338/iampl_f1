@@ -18,7 +18,9 @@ def ocr_image(img, psm=4):
     gray = ImageEnhance.Contrast(gray).enhance(2)
     config = f'--oem 3 --psm {psm}'
     return pytesseract.image_to_string(gray, config=config).strip()
-
+@app.route('/', methods=['GET'])
+def home():
+    return "✅ OCR API is running. Available routes: /api/extract-text and /api/ocr-image."
 
 @app.route('/api/extract-text', methods=['POST'])
 def extract_text_from_file():
@@ -40,16 +42,14 @@ def extract_text_from_file():
             pdf_doc = fitz.open(stream=file_content, filetype="pdf")
             all_page_texts = []
             for page_num, page in enumerate(pdf_doc):
-                # First, try to extract text directly
+                # Try direct text extraction
                 page_text = page.get_text().strip()
                 
-                # If direct text extraction yields little or no text, it's likely a scanned image.
-                # We will then perform OCR. A threshold of 20 characters is a reasonable guess.
+                # If little or no text, fallback to OCR
                 if len(page_text) < 20:
-                    pix = page.get_pixmap(dpi=200) # Render page to an image
+                    pix = page.get_pixmap(dpi=200)
                     img = Image.frombytes("RGB", [pix.width, pix.height], pix.samples)
-                    # Use the OCR function to get text from the image
-                    page_text = ocr_image(img, psm=4) # psm 4 is good for pages with variable layout
+                    page_text = ocr_image(img, psm=4)
                 
                 all_page_texts.append(page_text)
             
@@ -69,7 +69,6 @@ def extract_text_from_file():
         return jsonify({"extracted_text": final_text})
 
     except Exception as e:
-        # Print a more detailed error to the backend console for debugging
         print(f"ERROR in /api/extract-text: {e}")
         import traceback
         traceback.print_exc()
@@ -99,4 +98,5 @@ def ocr_cropped_image():
 
 
 if __name__ == '__main__':
-    app.run(debug=True)
+    # Runs Flask app on localhost:5000
+    app.run(host="0.0.0.0", port=5000, debug=True)

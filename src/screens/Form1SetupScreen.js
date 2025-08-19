@@ -29,6 +29,8 @@ import {
 } from '@mui/material';
 import MicIcon from '@mui/icons-material/Mic';
 import CameraAltIcon from '@mui/icons-material/CameraAlt';
+import RotateLeftIcon from '@mui/icons-material/RotateLeft';
+import RotateRightIcon from '@mui/icons-material/RotateRight';
 import axios from 'axios';
 import { useFiles } from '../context/FileContext';
 import { useNavigate } from 'react-router-dom';
@@ -109,7 +111,7 @@ const processSpokenText = (text) => {
     .trim();
 };
 
-// ---------------- SmartTextField with Image + PDF Cropping and OCR ---------------- 
+// ---------------- SmartTextField with Image + PDF Cropping and OCR (with rotation) ---------------- 
 const SmartTextField = ({ label, name, formData, setField, multiline, rows, ...rest }) => {
   const [showIcons, setShowIcons] = useState(false);
 
@@ -133,6 +135,12 @@ const SmartTextField = ({ label, name, formData, setField, multiline, rows, ...r
   // pdf rendering state
   const [numPages, setNumPages] = useState(null);
   const [pageNumber, setPageNumber] = useState(1);
+
+  // rotation state
+  const [pdfRotation, setPdfRotation] = useState(0); // 0, 90, 180, 270
+  // For images, we rotate the pixels and update imageSrc, so no persistent angle needed,
+  // but we keep a temp angle to show in UI if you want.
+  const [imageRotation, setImageRotation] = useState(0);
 
   // Speech
   const handleSpeechInput = () => {
@@ -173,6 +181,7 @@ const SmartTextField = ({ label, name, formData, setField, multiline, rows, ...r
         setOpenPdfDialog(true);
         setCrop(undefined);
         setPageNumber(1);
+        setPdfRotation(0);
       };
       reader.onerror = (err) => {
         console.error('FileReader error:', err);
@@ -185,6 +194,7 @@ const SmartTextField = ({ label, name, formData, setField, multiline, rows, ...r
         setImageSrc(ev.target.result);
         setOpenImageDialog(true);
         setCrop(undefined);
+        setImageRotation(0);
       };
       reader.onerror = (err) => {
         console.error('FileReader error:', err);
@@ -197,6 +207,45 @@ const SmartTextField = ({ label, name, formData, setField, multiline, rows, ...r
 
     // reset input value so selecting same file again triggers change
     e.target.value = '';
+  };
+
+  // Utility: rotate current imageSrc by +/-90 degrees and replace imageSrc so crop overlay stays aligned
+  const rotateCurrentImage = async (delta = 90) => {
+    if (!imageSrc) return;
+    try {
+      const img = await new Promise((resolve, reject) => {
+        const i = new Image();
+        i.onload = () => resolve(i);
+        i.onerror = reject;
+        i.src = imageSrc;
+      });
+
+      const angle = ((imageRotation + delta) % 360 + 360) % 360;
+      let cw = img.width;
+      let ch = img.height;
+
+      // For 90 or 270, swap canvas width/height
+      const swap = angle === 90 || angle === 270;
+      const canvas = document.createElement('canvas');
+      canvas.width = swap ? img.height : img.width;
+      canvas.height = swap ? img.width : img.height;
+
+      const ctx = canvas.getContext('2d');
+      // Move to center, rotate, and draw
+      ctx.translate(canvas.width / 2, canvas.height / 2);
+      ctx.rotate((angle * Math.PI) / 180);
+      // After rotation, draw image centered
+      ctx.drawImage(img, -img.width / 2, -img.height / 2);
+
+      const newDataUrl = canvas.toDataURL('image/jpeg', 0.95);
+      setImageSrc(newDataUrl);
+      setImageRotation(angle);
+      // Reset crop after rotation to avoid mismatched selection
+      setCrop(undefined);
+    } catch (err) {
+      console.error('Rotate image failed:', err);
+      setError('Failed to rotate image.');
+    }
   };
 
   // Image crop complete -> extract and send to OCR
@@ -247,6 +296,7 @@ const SmartTextField = ({ label, name, formData, setField, multiline, rows, ...r
       setLoading(false);
       setImageSrc(null);
       setCrop(undefined);
+      setImageRotation(0);
     }
   };
 
@@ -283,8 +333,7 @@ const SmartTextField = ({ label, name, formData, setField, multiline, rows, ...r
     setError(null);
 
     try {
-      // canvasEl here is an actual <canvas> element rendered by react-pdf Page
-      // We need to map crop (which is in CSS pixels of displayed canvas) to actual canvas pixels
+      // Map crop (in displayed CSS px) to actual canvas pixels
       const scaleX = canvasEl.width / canvasEl.offsetWidth;
       const scaleY = canvasEl.height / canvasEl.offsetHeight;
 
@@ -321,6 +370,7 @@ const SmartTextField = ({ label, name, formData, setField, multiline, rows, ...r
       setLoading(false);
       setPdfSrc(null);
       setCrop(undefined);
+      setPdfRotation(0);
     }
   };
 
@@ -372,43 +422,84 @@ const SmartTextField = ({ label, name, formData, setField, multiline, rows, ...r
       />
 
       {/* Image crop dialog */}
-      <Dialog open={openImageDialog} onClose={() => { setOpenImageDialog(false); setImageSrc(null); setCrop(undefined); }} maxWidth="md" fullWidth>
-        <DialogTitle>Crop Image for OCR</DialogTitle>
+      <Dialog open={openImageDialog} onClose={() => { setOpenImageDialog(false); setImageSrc(null); setCrop(undefined); setImageRotation(0); }} maxWidth="md" fullWidth>
+        <DialogTitle>
+          Crop Image for OCR
+        </DialogTitle>
         <DialogContent dividers>
           {imageSrc && (
-            <ReactCrop crop={crop} onChange={(c) => setCrop(c)}>
-              <img ref={imgRef} src={imageSrc} alt="Crop me" style={{ maxWidth: '100%' }} />
-            </ReactCrop>
+            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+              <Box sx={{ display: 'flex', justifyContent: 'center', gap: 1 }}>
+                <Button
+                  variant="outlined"
+                  startIcon={<RotateLeftIcon />}
+                  onClick={() => rotateCurrentImage(-90)}
+                >
+                  Rotate -90°
+                </Button>
+                <Button
+                  variant="outlined"
+                  startIcon={<RotateRightIcon />}
+                  onClick={() => rotateCurrentImage(90)}
+                >
+                  Rotate +90°
+                </Button>
+              </Box>
+              <ReactCrop crop={crop} onChange={(c) => setCrop(c)}>
+                <img ref={imgRef} src={imageSrc} alt="Crop me" style={{ maxWidth: '100%' }} />
+              </ReactCrop>
+            </Box>
           )}
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => { setOpenImageDialog(false); setImageSrc(null); setCrop(undefined); }}>Cancel</Button>
+          <Button onClick={() => { setOpenImageDialog(false); setImageSrc(null); setCrop(undefined); setImageRotation(0); }}>Cancel</Button>
           <Button onClick={handleImageCropComplete} variant="contained" disabled={isExtractDisabled}>Extract Text</Button>
         </DialogActions>
       </Dialog>
 
       {/* PDF crop dialog */}
-      <Dialog open={openPdfDialog} onClose={() => { setOpenPdfDialog(false); setPdfSrc(null); setCrop(undefined); }} maxWidth="md" fullWidth>
+      <Dialog open={openPdfDialog} onClose={() => { setOpenPdfDialog(false); setPdfSrc(null); setCrop(undefined); setPdfRotation(0); }} maxWidth="md" fullWidth>
         <DialogTitle>
           Crop PDF for OCR
         </DialogTitle>
         <DialogContent dividers>
-          <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-            <Box sx={{ mb: 2 }}>
+          <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', width: '100%' }}>
+            <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, mb: 2, justifyContent: 'center' }}>
               <Button disabled={pageNumber <= 1} onClick={() => setPageNumber((p) => Math.max(1, p - 1))}>Previous</Button>
               <Typography component="span" sx={{ mx: 2 }}>Page {pageNumber} {numPages ? `of ${numPages}` : ''}</Typography>
               <Button disabled={numPages && pageNumber >= numPages} onClick={() => setPageNumber((p) => (numPages ? Math.min(numPages, p + 1) : p + 1))}>Next</Button>
+              <Button
+                variant="outlined"
+                startIcon={<RotateLeftIcon />}
+                onClick={() => {
+                  setPdfRotation((r) => (r + 270) % 360);
+                  setCrop(undefined);
+                }}
+              >
+                Rotate -90°
+              </Button>
+              <Button
+                variant="outlined"
+                startIcon={<RotateRightIcon />}
+                onClick={() => {
+                  setPdfRotation((r) => (r + 90) % 360);
+                  setCrop(undefined);
+                }}
+              >
+                Rotate +90°
+              </Button>
             </Box>
 
             {/* Wrap Document->Page in ReactCrop so crop overlays the rendered canvas */}
             <ReactCrop crop={crop} onChange={(c) => setCrop(c)}>
-              <Box>
+              <Box sx={{ width: '100%', display: 'flex', justifyContent: 'center' }}>
                 {pdfSrc && (
                   <Document file={pdfSrc} onLoadSuccess={onDocumentLoadSuccess} onLoadError={onDocumentLoadError}>
                     <Page
                       pageNumber={pageNumber}
                       renderTextLayer={false}
                       renderAnnotationLayer={false}
+                      rotate={pdfRotation}
                       onRenderSuccess={onPageRenderSuccess}
                       canvasRef={(canvas) => {
                         // react-pdf gives us the canvas element
@@ -422,7 +513,7 @@ const SmartTextField = ({ label, name, formData, setField, multiline, rows, ...r
           </Box>
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => { setOpenPdfDialog(false); setPdfSrc(null); setCrop(undefined); }}>Cancel</Button>
+          <Button onClick={() => { setOpenPdfDialog(false); setPdfSrc(null); setCrop(undefined); setPdfRotation(0); }}>Cancel</Button>
           <Button onClick={handlePdfCropComplete} variant="contained" disabled={isExtractDisabled}>Extract Text</Button>
         </DialogActions>
       </Dialog>
@@ -457,6 +548,9 @@ const SmartTextField = ({ label, name, formData, setField, multiline, rows, ...r
     </>
   );
 };
+
+
+
 
 // ---------------- Parsing logic (unchanged) ---------------- 
 const parseExtractedText = (text) => {
